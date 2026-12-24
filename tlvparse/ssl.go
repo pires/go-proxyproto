@@ -46,9 +46,24 @@ type PP2SSL struct {
 	TLV    []proxyproto.TLV
 }
 
-// Verified is true if the client presented a certificate and it was successfully verified.
+// Verified reports whether the upstream presented a client certificate that
+// was successfully verified by the sender of the PROXY header.
+//
+// The PROXY protocol spec (section 2.2.5) only defines the <verify> field's
+// semantics "if the client presented a certificate" — it does not require
+// senders to use a sentinel value when no certificate was presented. HAProxy
+// (src/connection.c make_proxy_line_v2) only writes <verify> when
+// ssl_sock_get_cert_used_sess() is true; for plain TLS connections without a
+// client certificate, the <verify> field is left at its zero initializer and
+// transmitted as 0. Reading <verify> in isolation would therefore return true
+// for clients that never presented a certificate.
+//
+// Verified therefore also requires that at least one of PP2_CLIENT_CERT_CONN
+// or PP2_CLIENT_CERT_SESS is set in the <client> bitfield, matching the
+// consumer-side check used by other PROXY protocol v2 implementations such as
+// mosquitto (src/proxy_v2.c).
 func (s PP2SSL) Verified() bool {
-	return s.Verify == 0
+	return (s.ClientCertConn() || s.ClientCertSess()) && s.Verify == 0
 }
 
 // ClientSSL indicates that the client connected over SSL/TLS.  When true, SSLVersion will return the version.

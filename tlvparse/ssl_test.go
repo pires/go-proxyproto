@@ -432,3 +432,38 @@ func TestPP2SSLStringSubTLVAccessors(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifiedRequiresClientCertificateBit covers the invariant that
+// PP2SSL.Verified() must not return true unless the client actually presented
+// a certificate. The PROXY protocol spec (section 2.2.5) only defines the
+// <verify> field "if the client presented a certificate". HAProxy's sender
+// (src/connection.c make_proxy_line_v2) leaves <verify> at zero for plain TLS
+// connections that never presented a client certificate, so a consumer that
+// checks only Verify == 0 (fail-open) would treat unauthenticated clients as
+// verified. Verified() must also require that at least one of the CERT_CONN
+// or CERT_SESS client bits is set.
+func TestVerifiedRequiresClientCertificateBit(t *testing.T) {
+	tests := []struct {
+		name   string
+		client uint8
+		verify uint32
+		want   bool
+	}{
+		{"plain TLS, no cert", PP2_BITFIELD_CLIENT_SSL, 0, false},
+		{"no SSL bit at all", 0, 0, false},
+		{"cert on connection, verify ok", PP2_BITFIELD_CLIENT_SSL | PP2_BITFIELD_CLIENT_CERT_CONN, 0, true},
+		{"cert in session, verify ok", PP2_BITFIELD_CLIENT_SSL | PP2_BITFIELD_CLIENT_CERT_SESS, 0, true},
+		{"cert on both, verify ok", PP2_BITFIELD_CLIENT_SSL | PP2_BITFIELD_CLIENT_CERT_CONN | PP2_BITFIELD_CLIENT_CERT_SESS, 0, true},
+		{"cert in session, verify failed", PP2_BITFIELD_CLIENT_SSL | PP2_BITFIELD_CLIENT_CERT_SESS, 1, false},
+		{"cert on connection, verify failed", PP2_BITFIELD_CLIENT_SSL | PP2_BITFIELD_CLIENT_CERT_CONN, 42, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ssl := PP2SSL{Client: tt.client, Verify: tt.verify}
+			if got := ssl.Verified(); got != tt.want {
+				t.Fatalf("Verified() = %v, want %v (client=0x%02x verify=%d)",
+					got, tt.want, tt.client, tt.verify)
+			}
+		})
+	}
+}
